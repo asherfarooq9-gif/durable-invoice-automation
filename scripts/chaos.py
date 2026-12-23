@@ -1,7 +1,7 @@
 """End-to-end proof: push a batch through the real stack while killing workers, then check the books.
 
 Start the stack first: docker compose up -d --build --wait api worker provider
-All data is synthetic. Every run uses new vendors and invoice numbers, so it can be repeated on the same stack.
+All data is synthetic. Every run uses new vendors and invoice numbers, so it can be repeated.
 Writes a JSON report and exits 1 on any failure.
 """
 
