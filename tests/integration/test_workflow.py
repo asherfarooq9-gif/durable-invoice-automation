@@ -179,3 +179,12 @@ async def test_unusable_documents_are_closed_with_a_reason(flow: Harness) -> Non
     )
     assert await flow.finish(handle, "unreadable") == Status.REJECTED
     assert "closed" in await flow.events()
+
+
+async def test_vendor_blocked_while_waiting_is_not_paid(flow: Harness) -> None:
+    handle = await flow.start("approve")
+    await flow.until("SELECT true FROM invoices WHERE status = 'awaiting_approval'")
+    await flow.pool.execute("UPDATE vendors SET active = false")
+    await handle.signal(InvoiceWorkflow.decide, ANN)
+    assert await flow.finish(handle, "vendor_blocked") == Status.REJECTED
+    assert (await flow.charge_states(), await flow.reserved()) == ([], 0)

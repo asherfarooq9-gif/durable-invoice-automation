@@ -80,6 +80,7 @@ def build_worker(client: Client, activities: Activities, task_queue: str, max_ac
             activities.assess_risk,
             activities.request_approval,
             activities.record_decision,
+            activities.recheck_vendor,
             activities.pay_invoice,
             activities.void_payment,
             activities.post_to_ledger,

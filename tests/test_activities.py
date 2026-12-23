@@ -139,3 +139,12 @@ async def test_live_reconciliation_reads_all_three_sources(
     assert (await reconcile_live(store, payments)).charged_but_not_paid == ["inv-1"]
     await run(activities.post_to_ledger, "inv-1", invoice, receipt)
     assert (await reconcile_live(store, payments)).is_clean
+
+
+async def test_vendor_is_checked_again_after_a_long_wait(activities: Activities, pool: asyncpg.Pool) -> None:
+    run = environment().run
+    await run(activities.receive_invoice, submission())
+    assert await run(activities.recheck_vendor, "inv-1", extracted()) == CheckResult()
+    await pool.execute("UPDATE vendors SET active = false")
+    result = await run(activities.recheck_vendor, "inv-1", extracted())
+    assert (result.status, result.reject_reason) == (Status.REJECTED, "inactive_vendor")

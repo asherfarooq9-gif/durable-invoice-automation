@@ -108,6 +108,15 @@ class Activities:
         await self._store.record(invoice_id, f"decision:{number}", decision.decided_by, detail)
 
     @activity.defn
+    async def recheck_vendor(self, invoice_id: str, invoice: ExtractedInvoice) -> CheckResult:
+        """Approval can take days. A vendor blocked in the meantime must not be paid."""
+        vendor = await self._store.vendor(invoice.vendor_id)
+        if vendor is None or not vendor.active:
+            return CheckResult(status=Status.REJECTED, reject_reason="inactive_vendor")
+        await self._store.record(invoice_id, "vendor_rechecked", "system", {})
+        return CheckResult()
+
+    @activity.defn
     async def pay_invoice(self, invoice_id: str, invoice: ExtractedInvoice) -> PaymentReceipt:
         vendor = await self._store.vendor(invoice.vendor_id)
         if vendor is None:

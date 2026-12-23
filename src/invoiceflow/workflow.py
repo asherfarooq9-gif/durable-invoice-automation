@@ -22,6 +22,7 @@ ATTEMPT_TIMEOUT = timedelta(seconds=10)  # also how long a killed worker goes un
 PAYMENT_DEADLINE = timedelta(minutes=10)  # after this the outcome is treated as unknown and voided
 RETRY = RetryPolicy(initial_interval=timedelta(milliseconds=200), maximum_interval=timedelta(seconds=10))
 NOTIFY_RETRY = RetryPolicy(maximum_attempts=5)
+RECHECK_VENDOR_PATCH = "recheck-vendor-after-approval"
 P = ParamSpec("P")
 T = TypeVar("T")
 
@@ -70,6 +71,11 @@ class InvoiceWorkflow:
             if not decision.approved:
                 reason = decision.comment or "rejected by approver"
                 return await self._close(invoice_id, Status.REJECTED, reason, decision.decided_by)
+            # Added in v2. Invoices that passed this point under v1 have no such step in their history.
+            if workflow.patched(RECHECK_VENDOR_PATCH):
+                recheck = await step(Activities.recheck_vendor, invoice_id, invoice)
+                if recheck.status is not None:
+                    return await self._close(invoice_id, recheck.status, recheck.reject_reason or "")
         self._payment_started = True
         settlement = asyncio.create_task(self._settle(submission, invoice))
         try:
