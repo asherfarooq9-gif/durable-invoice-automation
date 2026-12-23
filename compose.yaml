@@ -1,0 +1,95 @@
+# Local and CI demo stack. Every credential here is fake and every port is bound to this machine only.
+x-app: &app
+  image: durable-invoice-automation:local
+  build: .
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-database: &database
+  DATABASE_URL: postgresql://invoiceflow:dev-only@postgres:5432/invoiceflow
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_USER: invoiceflow
+      POSTGRES_PASSWORD: dev-only
+      POSTGRES_DB: invoiceflow
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U invoiceflow]
+      interval: 2s
+      retries: 30
+
+  temporal:
+    # The single-binary development server. Production needs a Temporal cluster or Temporal Cloud.
+    image: temporalio/temporal:1.11.0@sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa
+    command: server start-dev --ip 0.0.0.0 --db-filename /home/temporal/temporal.db
+    ports: ["127.0.0.1:7233:7233", "127.0.0.1:8233:8233"]
+    volumes: [temporal-data:/home/temporal]
+    healthcheck:
+      test: [CMD, temporal, operator, cluster, health]
+      interval: 2s
+      retries: 30
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: [invoiceflow.migrate]
+    environment: *database
+    healthcheck: {disable: true}
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  provider:
+    <<: *app
+    command: [invoiceflow.main, provider]
+    environment:
+      <<: *database
+      PROVIDER_API_KEY: dev-provider
+      FAULT_PERCENT: ${FAULT_PERCENT:-35}
+      FAULT_SEED: "1"
+      HANG_SECONDS: "4"
+    ports: ["127.0.0.1:8001:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  api:
+    <<: *app
+    command: [invoiceflow.main, api]
+    environment:
+      <<: *database
+      TEMPORAL_ADDRESS: temporal:7233
+      # SHA-256 of the fake keys dev-sam, dev-dana, dev-ann and dev-max.
+      API_KEYS: >-
+        {"sam": {"sha256": "6f14c4578d0551c7c1feeb29a04cef1a870039de9c44d736d083a31762c1fd10", "roles": ["submitter"]},
+         "dana": {"sha256": "d14bb1bf15cf3550f97e1cd1a89c7cb7e050bc002951bbcdd367942ab18b2107", "roles": ["submitter", "approver"]},
+         "ann": {"sha256": "8cba45c9950d50f9e271d7fc7f736d0a777cbbe5fdec02b182fed3b9fe317a18", "roles": ["approver"]},
+         "max": {"sha256": "37729da8be289ddc3b4e4675b6a33534e895b0ccdfe67ebafc7ac168a322c6dd", "roles": ["manager"]}}
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      temporal: {condition: service_healthy}
+
+  worker:
+    <<: *app
+    command: [invoiceflow.main, worker]
+    deploy: {replicas: 3}
+    environment:
+      <<: *database
+      TEMPORAL_ADDRESS: temporal:7233
+      PROVIDER_URL: http://provider:8000
+      PROVIDER_API_KEY: dev-provider
+      MAX_CONCURRENT_ACTIVITIES: "4"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      temporal: {condition: service_healthy}
+      provider: {condition: service_healthy}
+
+volumes:
+  postgres-data:
+  temporal-data:
