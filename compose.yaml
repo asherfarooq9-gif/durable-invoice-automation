@@ -8,8 +8,9 @@ x-app: &app
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
 
-x-database: &database
-  DATABASE_URL: postgresql://invoiceflow:dev-only@postgres:5432/invoiceflow
+# The services cannot change the schema or rewrite history. Only `migrate` connects as the owner.
+x-app-database: &app-database
+  DATABASE_URL: postgresql://invoiceflow_app:dev-only@postgres:5432/invoiceflow
 
 services:
   postgres:
@@ -19,7 +20,9 @@ services:
       POSTGRES_PASSWORD: dev-only
       POSTGRES_DB: invoiceflow
     ports: ["127.0.0.1:5432:5432"]
-    volumes: [postgres-data:/var/lib/postgresql/data]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./deploy/dev-roles.sql:/docker-entrypoint-initdb.d/roles.sql:ro
     healthcheck:
       test: [CMD-SHELL, pg_isready -U invoiceflow]
       interval: 2s
@@ -40,7 +43,8 @@ services:
     <<: *app
     restart: "no"
     command: [invoiceflow.migrate]
-    environment: *database
+    environment:
+      DATABASE_URL: postgresql://invoiceflow:dev-only@postgres:5432/invoiceflow
     healthcheck: {disable: true}
     depends_on:
       postgres: {condition: service_healthy}
@@ -49,7 +53,7 @@ services:
     <<: *app
     command: [invoiceflow.main, provider]
     environment:
-      <<: *database
+      DATABASE_URL: postgresql://invoiceflow_provider:dev-only@postgres:5432/invoiceflow
       PROVIDER_API_KEY: dev-provider
       FAULT_PERCENT: ${FAULT_PERCENT:-35}
       FAULT_SEED: "1"
@@ -62,7 +66,7 @@ services:
     <<: *app
     command: [invoiceflow.main, api]
     environment:
-      <<: *database
+      <<: *app-database
       TEMPORAL_ADDRESS: temporal:7233
       # SHA-256 of the fake keys dev-sam, dev-dana, dev-ann and dev-max.
       API_KEYS: >-
@@ -80,11 +84,13 @@ services:
     command: [invoiceflow.main, worker]
     deploy: {replicas: 3}
     environment:
-      <<: *database
+      <<: *app-database
       TEMPORAL_ADDRESS: temporal:7233
       PROVIDER_URL: http://provider:8000
       PROVIDER_API_KEY: dev-provider
       MAX_CONCURRENT_ACTIVITIES: "4"
+      # EUR 100,000. The default is EUR 3,000, but a test batch comes from one vendor within minutes.
+      AUTO_APPROVE_DAILY_LIMIT_MINOR: "10000000"
     depends_on:
       migrate: {condition: service_completed_successfully}
       temporal: {condition: service_healthy}

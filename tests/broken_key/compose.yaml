@@ -1,0 +1,6 @@
+# TEST ONLY. Used on top of ../../compose.yaml to replace the workers with the broken one.
+services:
+  worker:
+    entrypoint: [python, /broken_key/worker.py]
+    command: []
+    volumes: ["./tests/broken_key:/broken_key:ro"]

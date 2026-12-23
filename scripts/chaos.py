@@ -1,7 +1,8 @@
 """End-to-end proof: push a batch through the real stack while killing workers, then check the books.
 
 Start the stack first: docker compose up -d --build --wait api worker provider
-All data is synthetic. Writes a JSON report and exits 1 on any failure.
+All data is synthetic. Every run uses new vendors and invoice numbers, so it can be repeated on the same stack.
+Writes a JSON report and exits 1 on any failure.
 """
 
 import argparse
@@ -33,7 +34,7 @@ from invoiceflow.store import Store
 
 API = "http://127.0.0.1:8000"
 PROVIDER = "http://127.0.0.1:8001"
-# Fake credentials for the local compose stack only.
+# Fake credentials for the local compose stack only. The owner role is needed to add the synthetic vendors.
 DATABASE = "postgresql://invoiceflow:dev-only@127.0.0.1:5432/invoiceflow"
 PROVIDER_KEY = "dev-provider"
 EXPECTED = {
@@ -199,14 +200,20 @@ async def interrupted_work(client: Client, invoice_ids: list[str]) -> dict[str, 
     return dict(sorted(counts.items()))
 
 
-async def naive_control(payments: PaymentClient, count: int) -> dict[str, int]:
-    """The same provider and retries, but with a new key each time: what happens without idempotency."""
+async def naive_control(store: Store, payments: PaymentClient, count: int) -> dict[str, Any]:
+    """The same provider and retries, but with a new key each time: what happens without idempotency.
+
+    Its charges are refunded at the end, like any payment without an invoice. Reconciliation has no exception
+    for them, so if a refund were missed, the next check would report it.
+    """
+    keys: list[str] = []
 
     async def pay(number: int) -> None:
         while True:
+            keys.append(f"control-{uuid4()}")
             try:
                 await payments.charge(
-                    f"control-{uuid4()}",
+                    keys[-1],
                     reference=f"control-{number}",
                     amount_minor=100,
                     currency="EUR",
@@ -216,19 +223,28 @@ async def naive_control(payments: PaymentClient, count: int) -> dict[str, int]:
             except PaymentUncertain:
                 await asyncio.sleep(0.1)
 
-    await asyncio.gather(*(pay(number) for number in range(count)))
-    captured = Counter(
-        c.reference for c in await payments.settlement() if (c.reference or "").startswith("control-")
-    )
-    return {"payments": count, "paid_more_than_once": sum(n > 1 for n in captured.values())}
+    try:
+        await asyncio.gather(*(pay(number) for number in range(count)))
+        books = await reconcile_live(store, payments)
+    finally:
+        for key in keys:
+            await payments.void(key)
+    unknown = [reference for reference in books.charged_but_not_paid if reference.startswith("control-")]
+    twice = [reference for reference in books.double_payments if reference.startswith("control-")]
+    return {
+        "payments": count,
+        "paid_more_than_once": len(twice),
+        "noticed_by_reconciliation": len(unknown) == count,
+    }
 
 
 async def execute(
     args: argparse.Namespace, run: Run, store: Store, payments: PaymentClient
 ) -> dict[str, Any]:
     now = datetime.now(UTC).date()
-    await store.seed(synthetic.vendors(), synthetic.purchase_orders(), [synthetic.closed_period(now)])
-    cases = synthetic.build_batch(args.invoices, args.seed)
+    tag = f"-{args.seed}"
+    await store.seed(synthetic.vendors(tag), synthetic.purchase_orders(tag), [synthetic.closed_period(now)])
+    cases = synthetic.build_batch(args.invoices, args.seed, tag=tag)
     workers = (await docker("compose", "ps", "--quiet", "worker")).split()
     started = time.monotonic()
     async with background(approve_waiting(run), kill_workers(run, workers, args.kill_every)):
@@ -246,10 +262,11 @@ async def execute(
         run.problems.append(f"only {run.kills} kills, wanted at least {args.min_kills}")
     if not interrupted:
         run.problems.append("no kill interrupted a running step, so this run proves nothing")
-    control = await naive_control(payments, args.control)
-    after_control = await reconcile_live(store, payments)
-    if control["paid_more_than_once"] != len(after_control.double_payments):
-        run.problems.append("reconciliation did not notice the control's double payments")
+    control = await naive_control(store, payments, args.control)
+    if not control["noticed_by_reconciliation"]:
+        run.problems.append("reconciliation did not notice the control's payments")
+    if await reconcile_live(store, payments) != books:
+        run.problems.append("the control left something behind")
     return {
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "commit": os.environ.get("GITHUB_SHA", "local"),
@@ -277,7 +294,7 @@ async def execute(
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--invoices", type=int, default=300)
-    parser.add_argument("--seed", type=int, default=20261224)
+    parser.add_argument("--seed", type=int, default=int(time.time()), help="must be new for each run")
     parser.add_argument("--per-second", type=float, default=4)
     parser.add_argument("--kill-every", type=float, default=3, help="seconds between kill rounds")
     parser.add_argument("--min-kills", type=int, default=15)
@@ -285,7 +302,7 @@ async def main() -> int:
     parser.add_argument(
         "--timeout", type=float, default=300, help="seconds to wait after the last submission"
     )
-    parser.add_argument("--output", type=Path, default=Path("reports/chaos.json"))
+    parser.add_argument("--output", type=Path, default=Path("chaos-report.json"))
     args = parser.parse_args()
     async with (
         httpx.AsyncClient(base_url=API, timeout=15) as api,

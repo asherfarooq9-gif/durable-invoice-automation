@@ -11,3 +11,4 @@ __pycache__/
 .hypothesis/
 .pgdata/
 dist/
+chaos-report.json

@@ -103,7 +103,7 @@ jobs:
     name: kill workers, then check the books
     needs: image
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -114,7 +114,17 @@ jobs:
         with: {version: "${{ env.UV_VERSION }}", enable-cache: true}
       - run: uv sync --locked
       - run: docker compose up --detach --no-build --wait --wait-timeout 120 api worker provider
-      - run: uv run python scripts/chaos.py --output chaos.json
+      - run: uv run python scripts/chaos.py --seed 20261224 --output chaos.json
+      - name: A second run on the same stack must also pass
+        run: uv run python scripts/chaos.py --invoices 100 --min-kills 5 --control 20 --output chaos-second-run.json
+      - name: The same check must fail when the workers use a new payment key per attempt
+        env: {COMPOSE_FILE: "compose.yaml:tests/broken_key/compose.yaml"}
+        run: |
+          docker compose down --volumes
+          docker compose up --detach --no-build --wait --wait-timeout 120 api worker provider
+          if uv run python scripts/chaos.py --invoices 150 --min-kills 5 --control 20 --output chaos-broken-key.json
+          then echo "::error::the check passed with a broken payment key"; exit 1; fi
+          jq --exit-status '.passed == false and .double_payments > 0 and .lost_invoices == 0' chaos-broken-key.json
       - name: Logs after a failure
         if: failure()
         run: |
@@ -122,4 +132,4 @@ jobs:
           docker compose logs --no-color --tail 60
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
-        with: {name: chaos-report, path: chaos.json, if-no-files-found: warn}
+        with: {name: chaos-report, path: "chaos*.json", if-no-files-found: warn}
