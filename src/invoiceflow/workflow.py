@@ -155,8 +155,8 @@ class InvoiceWorkflow:
             status, reason = Status.CANCELLED, "cancelled by operator"
         elif kind == "ExtractionError":
             status, reason = Status.REJECTED, f"unreadable: {cause}"
-        elif kind in NEEDS_A_PERSON:
-            status, reason = Status.NEEDS_ATTENTION, f"{step_name}: {cause}"
+        elif isinstance(cause, ApplicationError) and kind in NEEDS_A_PERSON:
+            status, reason = Status.NEEDS_ATTENTION, f"{step_name}: {cause.message}"
         else:
             status, reason = Status.PAYMENT_FAILED, str(cause or error)
         if self._payment_started:

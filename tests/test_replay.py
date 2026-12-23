@@ -29,7 +29,7 @@ async def replay(path: Path, runner: WorkflowRunner) -> None:
 
 
 def test_every_release_is_covered() -> None:
-    assert {path.parent.name for path in HISTORIES} == {"v1", "v2"}
+    assert {path.parent.name for path in HISTORIES} == {"v1", "v2", "v3"}
 
 
 @pytest.mark.parametrize("path", HISTORIES, ids=lambda path: f"{path.parent.name}-{path.stem}")
