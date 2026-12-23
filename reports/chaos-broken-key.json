@@ -1,0 +1,81 @@
+{
+  "generated_at": "2026-12-23T21:02:48+00:00",
+  "commit": "7b93782155a72b1b01171531132b81db35b1f68a",
+  "ci_run": "51436026292",
+  "data": "synthetic",
+  "seed": 1798059676,
+  "passed": false,
+  "invoices": 150,
+  "duration_seconds": 87.5,
+  "worker_kills": 27,
+  "rounds_with_all_workers_down": 4,
+  "steps_interrupted_and_rerun": {
+    "assess_risk": 1,
+    "close_unpaid": 1,
+    "match_invoice": 1,
+    "notify": 3,
+    "pay_invoice": 9,
+    "post_to_ledger": 1,
+    "receive_invoice": 2
+  },
+  "repeated_submissions": 17,
+  "self_approvals_refused": 7,
+  "lost_invoices": 0,
+  "double_payments": 14,
+  "charges_requested_more_than_once": 16,
+  "outcomes": {
+    "duplicate": 12,
+    "paid": 105,
+    "payment_failed": 13,
+    "rejected": 20
+  },
+  "books": {
+    "invoices": 150,
+    "ledger_total_minor": 12529850,
+    "provider_net_minor": 14596723,
+    "double_payments": [
+      "invoice-4dd63f4a-0148-5b9f-a0be-bda314840920",
+      "invoice-54c2d2d5-65c5-5b75-9e6b-f5dfd85c37d9",
+      "invoice-6e2000ba-954b-5b8f-8558-4dad9d1e9b4b",
+      "invoice-7cdf2046-bbb7-5831-9c21-6feaaf04850a",
+      "invoice-8aa4ef95-accf-5cb8-9ffb-3b9ff51ef828",
+      "invoice-a919e3b1-c258-5a81-b4b0-1703dcd435f9",
+      "invoice-c6b1e62e-61cd-5c1c-85e7-df28529a7611",
+      "invoice-dbcdaad0-d075-58dc-9650-0c4927f7ed2c",
+      "invoice-e3cf8240-cacb-5ca1-ad76-38dc6100721d",
+      "invoice-e973b7c4-b27d-5af6-8f4a-fb6cf4fa2d23",
+      "invoice-ea3d332e-4aab-5d5f-a067-5d76996ea05e",
+      "invoice-ed5f7863-425e-50a1-b5d4-1fc8af86e7ff",
+      "invoice-ee1e9f18-a0bc-53b3-8ecb-d95ad9f9bd98",
+      "invoice-fb3d10ea-b960-5585-a81d-ee9fc26ffcc6"
+    ],
+    "paid_without_charge": [],
+    "paid_without_journal": [],
+    "charged_but_not_paid": [
+      "invoice-070ff76c-e3d1-580a-ac48-68caa3a1111e",
+      "invoice-0d13fb50-7a69-54bf-a441-7a49ec45849c",
+      "invoice-173f2d8b-cbb1-5559-a283-8f298728fe35",
+      "invoice-57f304c6-9dcf-50db-93cb-f1b8ebeec842",
+      "invoice-ca90ccf2-1bfc-5585-83a1-915531826659",
+      "invoice-d4658680-4658-59b0-8fc7-9ca695066826",
+      "invoice-e0248229-6236-55bf-a0a2-f8be564da5f8"
+    ],
+    "amount_mismatches": [],
+    "unfinished": [],
+    "is_clean": false
+  },
+  "control_without_stable_key": {
+    "payments": 20,
+    "paid_more_than_once": 2,
+    "noticed_by_reconciliation": true
+  },
+  "problems": [
+    "closed_period invoice-ca90ccf2-1bfc-5585-83a1-915531826659 ended as payment_failed",
+    "closed_period invoice-173f2d8b-cbb1-5559-a283-8f298728fe35 ended as payment_failed",
+    "closed_period invoice-d4658680-4658-59b0-8fc7-9ca695066826 ended as payment_failed",
+    "closed_period invoice-070ff76c-e3d1-580a-ac48-68caa3a1111e ended as payment_failed",
+    "closed_period invoice-57f304c6-9dcf-50db-93cb-f1b8ebeec842 ended as payment_failed",
+    "closed_period invoice-e0248229-6236-55bf-a0a2-f8be564da5f8 ended as payment_failed",
+    "closed_period invoice-0d13fb50-7a69-54bf-a441-7a49ec45849c ended as payment_failed"
+  ]
+}
