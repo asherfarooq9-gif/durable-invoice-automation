@@ -70,7 +70,9 @@ class Harness:
         ACTIVITY_UNKNOWN. `test_cancellation.py` covers cancelling at any moment, on the real server.
         """
         async with asyncio.timeout(30):
-            while (await handle.fetch_history()).events[-1].event_type != EventType.EVENT_TYPE_TIMER_STARTED:
+            last = None
+            while last != EventType.EVENT_TYPE_TIMER_STARTED:
+                last = (await handle.fetch_history()).events[-1].event_type
                 await asyncio.sleep(0.02)
 
     async def events(self) -> list[str]:
