@@ -159,7 +159,8 @@ class Store:
         found = await self._pool.fetchval(
             """SELECT EXISTS (SELECT 1 FROM invoices
                WHERE vendor_id = $1 AND total_minor = $2 AND invoice_date BETWEEN $3 AND $4
-                 AND invoice_id <> $5 AND status IN ('received', 'awaiting_approval', 'paid'))""",
+                 AND invoice_id <> $5
+                 AND status IN ('received', 'awaiting_approval', 'paid', 'needs_attention'))""",
             invoice.vendor_id,
             invoice.total_minor,
             invoice.invoice_date - SIMILAR_WINDOW,
@@ -210,6 +211,28 @@ class Store:
             invoice_id,
         )
 
+    async def auto_approve(
+        self, invoice_id: str, vendor_id: str, amount_minor: int, limit_minor: int
+    ) -> bool:
+        """Use part of the vendor's allowance for the last 24 hours. False means a person must decide."""
+        async with self._pool.acquire() as connection, connection.transaction():
+            # One vendor at a time, so two invoices cannot both take the last of the allowance.
+            await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", vendor_id)
+            if await connection.fetchval("SELECT true FROM auto_approvals WHERE invoice_id = $1", invoice_id):
+                return True
+            inserted = await connection.fetchval(
+                """INSERT INTO auto_approvals (invoice_id, vendor_id, amount_minor)
+                   SELECT $1, $2, $3::bigint WHERE $3 + (
+                       SELECT coalesce(sum(amount_minor), 0) FROM auto_approvals
+                       WHERE vendor_id = $2 AND approved_at > now() - interval '24 hours') <= $4
+                   RETURNING true""",
+                invoice_id,
+                vendor_id,
+                amount_minor,
+                limit_minor,
+            )
+            return inserted is not None
+
     async def request_approval(self, invoice_id: str, role: Role, flags: list[str]) -> None:
         async with self._pool.acquire() as connection, connection.transaction():
             key = f"approval_requested:{role}"
@@ -219,9 +242,13 @@ class Store:
                 )
 
     async def close_unpaid(self, invoice_id: str, status: Status, reason: str, actor: str) -> bool:
-        """End an invoice without payment and give its purchase-order budget back, in one transaction."""
+        """End an invoice without payment and give its purchase-order budget back, in one transaction.
+
+        One that needs attention keeps its budget, because its money may be out.
+        """
         async with self._pool.acquire() as connection, connection.transaction():
-            await self._release(connection, invoice_id)
+            if status != Status.NEEDS_ATTENTION:
+                await self._release(connection, invoice_id)
             is_first = await self._audit(
                 connection, invoice_id, "closed", actor, {"status": status, "reason": reason}
             )

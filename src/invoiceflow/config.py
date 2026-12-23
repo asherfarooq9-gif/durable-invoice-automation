@@ -45,6 +45,7 @@ class WorkerSettings(DatabaseSettings, TemporalSettings):
     provider_api_key: SecretStr
     provider_timeout_seconds: Annotated[float, Field(gt=0, le=8)] = 2.0
     auto_approve_limit_minor: Annotated[int, Field(ge=0)] = 100_000
+    auto_approve_daily_limit_minor: Annotated[int, Field(ge=0)] = 300_000  # per vendor, any 24 hours
     max_concurrent_activities: Annotated[int, Field(gt=0)] = 20
 
 

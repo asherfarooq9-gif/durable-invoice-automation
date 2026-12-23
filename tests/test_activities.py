@@ -26,7 +26,12 @@ def environment() -> ActivityEnvironment:
 def activities(store: Store, pool: asyncpg.Pool) -> Activities:
     app = create_provider(pool, "k", lambda key, attempt: Fault.NONE, hang_seconds=0)
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://provider")
-    return Activities(store, PaymentClient(http, "k", timeout_seconds=2), auto_approve_limit_minor=100_000)
+    return Activities(
+        store,
+        PaymentClient(http, "k", timeout_seconds=2),
+        auto_approve_limit_minor=100_000,
+        auto_approve_daily_limit_minor=300_000,
+    )
 
 
 async def test_clean_invoice_passes_every_check_and_is_paid(activities: Activities, store: Store) -> None:
@@ -114,7 +119,9 @@ async def test_approval_events_are_recorded(activities: Activities, store: Store
     await run(activities.receive_invoice, submission())
     await run(activities.request_approval, "inv-1", Role.APPROVER, ["over_auto_approve_limit"])
     decision = Decision(approved=True, decided_by="sam", roles=[Role.APPROVER])
-    await run(activities.record_decision, "inv-1", 1, decision, "submitter_cannot_decide")
+    for _ in range(2):  # a retry gives the same answer and leaves one entry
+        refused = await run(activities.apply_decision, "inv-1", "sam", 1, decision, Role.APPROVER)
+        assert refused == "submitter_cannot_decide"
     row = await store.get("inv-1")
     assert row is not None and row.needs_role == Role.APPROVER
     last = (await store.audit("inv-1"))[-1]
@@ -148,3 +155,41 @@ async def test_vendor_is_checked_again_after_a_long_wait(activities: Activities,
     await pool.execute("UPDATE vendors SET active = false")
     result = await run(activities.recheck_vendor, "inv-1", extracted())
     assert (result.status, result.reject_reason) == (Status.REJECTED, "inactive_vendor")
+
+
+async def test_a_retried_decision_keeps_the_answer_that_was_recorded(
+    activities: Activities, store: Store
+) -> None:
+    """The rule may change between two attempts. What the audit log says must be what happened."""
+    run = environment().run
+    await run(activities.receive_invoice, submission())
+    await store.record("inv-1", "decision:1", "ann", {"approved": True, "comment": "", "refused": "old_rule"})
+    ann = Decision(approved=True, decided_by="ann", roles=[Role.APPROVER])
+    assert await run(activities.apply_decision, "inv-1", "sam", 1, ann, Role.APPROVER) == "old_rule"
+
+
+async def test_many_small_invoices_from_one_vendor_need_a_person(activities: Activities) -> None:
+    run = environment().run
+    found = []
+    for number in range(4):
+        await run(activities.receive_invoice, submission(f"inv-{number}"))
+        small = extracted(total_minor=90_000 + number)
+        found.append((await run(activities.assess_risk, f"inv-{number}", small)).flags)
+    assert found == [[], [], [], ["vendor_daily_limit"]]
+
+
+async def test_an_invoice_a_person_will_see_does_not_use_the_daily_allowance(
+    activities: Activities, pool: asyncpg.Pool
+) -> None:
+    run = environment().run
+    await run(activities.receive_invoice, submission())
+    large = extracted(total_minor=100_001)
+    assert (await run(activities.assess_risk, "inv-1", large)).flags == ["over_auto_approve_limit"]
+    assert await pool.fetchval("SELECT count(*) FROM auto_approvals") == 0
+
+
+async def test_a_refused_void_is_not_retried(activities: Activities) -> None:
+    activities._payments._headers = {"Authorization": "Bearer wrong"}
+    with pytest.raises(ApplicationError) as caught:
+        await environment().run(activities.void_payment, "inv-1")
+    assert caught.value.non_retryable and caught.value.type == "PaymentRefused"

@@ -22,6 +22,7 @@ from invoiceflow.domain import ApprovalPolicy, Decision, Role, Status
 from invoiceflow.main import build_worker
 from invoiceflow.payments import PaymentClient
 from invoiceflow.provider import Fault, FaultChooser, create_provider
+from invoiceflow.reconcile import reconcile_live
 from invoiceflow.store import Store
 from invoiceflow.workflow import InvoiceWorkflow
 from tests.conftest import submission
@@ -89,7 +90,9 @@ class Harness:
 async def flow(store: Store, pool: asyncpg.Pool) -> AsyncIterator[Harness]:
     async with await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter) as env:
         harness = Harness(env, store, pool)
-        activities = Activities(store, harness.payments, auto_approve_limit_minor=100_000)
+        activities = Activities(
+            store, harness.payments, auto_approve_limit_minor=100_000, auto_approve_daily_limit_minor=300_000
+        )
         async with build_worker(env.client, activities, "test", max_activities=10):
             yield harness
 
@@ -201,3 +204,56 @@ async def test_vendor_blocked_while_waiting_is_not_paid(flow: Harness) -> None:
     await handle.signal(InvoiceWorkflow.decide, ANN)
     assert await flow.finish(handle, "vendor_blocked") == Status.REJECTED
     assert (await flow.charge_states(), await flow.reserved()) == ([], 0)
+
+
+def broken(*_: object, **__: object) -> None:
+    raise TypeError("a bug in this release")
+
+
+async def test_a_bug_before_payment_ends_visibly_instead_of_retrying(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(flow.store, "purchase_order", broken)
+    assert await flow.finish(await flow.start("auto_pay"), "bug_before_payment") == Status.NEEDS_ATTENTION
+    row = await flow.store.get("inv-1")
+    assert row is not None and row.reason == "match_invoice: unexpected TypeError"
+    assert await flow.charge_states() == []
+
+
+async def test_a_bug_after_payment_takes_the_money_back_and_asks_for_attention(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(flow.store, "post_ledger", broken)
+    assert await flow.finish(await flow.start("auto_pay"), "bug_after_payment") == Status.NEEDS_ATTENTION
+    row = await flow.store.get("inv-1")
+    assert row is not None and row.reason == "post_to_ledger: unexpected TypeError; payment refunded"
+    assert await flow.charge_states() == ["refunded"]
+
+
+async def test_money_that_cannot_be_taken_back_is_reported(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(flow.payments, "void", broken)
+    assert await flow.finish(await flow.start("closed_period"), "void_failed") == Status.NEEDS_ATTENTION
+    assert await flow.charge_states() == ["captured"]
+    assert (await reconcile_live(flow.store, flow.payments)).charged_but_not_paid == ["inv-1"]
+
+
+async def test_cancel_during_a_refund_still_closes_the_invoice(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started, release, void = asyncio.Event(), asyncio.Event(), flow.payments.void
+
+    async def slow_void(key: str) -> str:
+        started.set()
+        await release.wait()
+        return await void(key)
+
+    monkeypatch.setattr(flow.payments, "void", slow_void)
+    handle = await flow.start("closed_period")
+    await asyncio.wait_for(started.wait(), 30)
+    await handle.cancel()
+    await asyncio.sleep(0.5)
+    release.set()
+    assert await flow.finish(handle, "cancel_during_refund") == Status.REFUNDED
+    assert (await flow.charge_states(), await flow.reserved()) == (["refunded"], 0)

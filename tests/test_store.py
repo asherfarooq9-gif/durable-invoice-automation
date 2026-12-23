@@ -121,3 +121,33 @@ async def test_similar_invoice_is_found_but_not_itself(store: Store) -> None:
     assert not await store.has_similar("a", first)
     await store.claim("b", second)
     assert await store.has_similar("b", second)
+
+
+async def test_parallel_auto_approvals_never_pass_the_daily_limit(store: Store) -> None:
+    ids = [f"i{n}" for n in range(12)]
+    await received(store, *ids)
+    allowed = await asyncio.gather(*(store.auto_approve(i, "V-ACME", 100, 500) for i in ids))
+    assert sum(allowed) == 5
+    winner = ids[allowed.index(True)]
+    assert await store.auto_approve(winner, "V-ACME", 100, 500)  # a retry keeps its place
+    assert await store.auto_approve(ids[allowed.index(False)], "V-BLOCKED", 100, 500)
+
+
+async def test_daily_allowance_comes_back_after_24_hours(store: Store, pool: asyncpg.Pool) -> None:
+    await received(store, "a", "b")
+    assert await store.auto_approve("a", "V-ACME", 500, 500)
+    assert not await store.auto_approve("b", "V-ACME", 1, 500)
+    await pool.execute("UPDATE auto_approvals SET approved_at = now() - interval '24 hours 1 second'")
+    assert await store.auto_approve("b", "V-ACME", 1, 500)
+
+
+async def test_an_invoice_that_needs_attention_keeps_its_claim_and_budget(
+    store: Store, pool: asyncpg.Pool
+) -> None:
+    """Its money may be out, so a second copy must not be paid."""
+    await received(store, "a", "b")
+    assert await store.claim("a", extracted())
+    assert await store.reserve("a", "PO-1001", 500)
+    await store.close_unpaid("a", Status.NEEDS_ATTENTION, "unexpected TypeError", "system")
+    assert not await store.claim("b", extracted())
+    assert (await status_of(store, "a"), await reserved(pool)) == (Status.NEEDS_ATTENTION, 500)

@@ -17,6 +17,7 @@ from invoiceflow.activities import Activities
 from invoiceflow.api import create_api
 from invoiceflow.config import ApiSettings, ProviderSettings, TemporalSettings, WorkerSettings
 from invoiceflow.db import create_pool
+from invoiceflow.errors import StopOnPermanentErrors
 from invoiceflow.log import configure_logging
 from invoiceflow.payments import PaymentClient
 from invoiceflow.provider import create_provider, seeded_faults
@@ -80,6 +81,7 @@ def build_worker(client: Client, activities: Activities, task_queue: str, max_ac
             activities.assess_risk,
             activities.request_approval,
             activities.record_decision,
+            activities.apply_decision,
             activities.recheck_vendor,
             activities.pay_invoice,
             activities.void_payment,
@@ -87,6 +89,7 @@ def build_worker(client: Client, activities: Activities, task_queue: str, max_ac
             activities.close_unpaid,
             activities.notify,
         ],
+        interceptors=[StopOnPermanentErrors()],
         max_concurrent_activities=max_activities,
         graceful_shutdown_timeout=SHUTDOWN_GRACE,
     )
@@ -102,7 +105,9 @@ async def run_worker() -> None:
         payments = PaymentClient(
             http, settings.provider_api_key.get_secret_value(), settings.provider_timeout_seconds
         )
-        activities = Activities(store, payments, settings.auto_approve_limit_minor)
+        activities = Activities(
+            store, payments, settings.auto_approve_limit_minor, settings.auto_approve_daily_limit_minor
+        )
         worker = build_worker(
             await connect(settings), activities, settings.task_queue, settings.max_concurrent_activities
         )

@@ -45,15 +45,21 @@ async def database_url(server_url: str) -> AsyncIterator[str]:
 
 @pytest.fixture
 async def pool(database_url: str) -> AsyncIterator[asyncpg.Pool]:
+    """Connected as the owner, for test setup and the parts that are not under test."""
     async with create_pool(database_url) as pool:
         yield pool
 
 
+def pool_as(role: str, url: str) -> asyncpg.Pool:
+    return asyncpg.create_pool(url, min_size=1, max_size=10, server_settings={"role": role})
+
+
 @pytest.fixture
-async def store(pool: asyncpg.Pool) -> Store:
-    store = Store(pool)
-    await store.seed(synthetic.vendors(), synthetic.purchase_orders(), [synthetic.closed_period(TODAY)])
-    return store
+async def store(pool: asyncpg.Pool, database_url: str) -> AsyncIterator[Store]:
+    """Runs with the rights of the application role, so every test also checks that they are enough."""
+    await Store(pool).seed(synthetic.vendors(), synthetic.purchase_orders(), [synthetic.closed_period(TODAY)])
+    async with pool_as("invoiceflow_app", database_url) as app_pool:
+        yield Store(app_pool)
 
 
 def document(scenario: str = "auto_pay") -> str:

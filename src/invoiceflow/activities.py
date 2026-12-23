@@ -1,5 +1,7 @@
 """The steps that touch the outside world. Temporal may run any of them more than once."""
 
+from typing import cast
+
 from prometheus_client import Counter
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -15,7 +17,7 @@ from invoiceflow.domain import (
 )
 from invoiceflow.extraction import ExtractionError, Extractor, TextInvoiceExtractor
 from invoiceflow.payments import PaymentClient, PaymentDeclined, PaymentRefused, PaymentUncertain
-from invoiceflow.rules import match_purchase_order, risk_flags, validation_errors
+from invoiceflow.rules import decision_refusal, match_purchase_order, risk_flags, validation_errors
 from invoiceflow.store import LedgerPeriodClosed, Store
 
 CLOSED = Counter("invoices_closed_total", "Invoices that reached a final status", ["status"])
@@ -38,11 +40,13 @@ class Activities:
         store: Store,
         payments: PaymentClient,
         auto_approve_limit_minor: int,
+        auto_approve_daily_limit_minor: int,
         extractor: Extractor | None = None,
     ) -> None:
         self._store = store
         self._payments = payments
         self._limit = auto_approve_limit_minor
+        self._daily_limit = auto_approve_daily_limit_minor
         self._extractor = extractor or TextInvoiceExtractor()
 
     @activity.defn
@@ -93,6 +97,10 @@ class Activities:
             auto_approve_limit_minor=self._limit,
             today=activity.info().scheduled_time.date(),
         )
+        if not flags and not await self._store.auto_approve(
+            invoice_id, vendor.vendor_id, invoice.total_minor, self._daily_limit
+        ):
+            flags = ["vendor_daily_limit"]
         await self._store.record(invoice_id, "risk_assessed", "system", {"flags": flags})
         return CheckResult(flags=flags)
 
@@ -104,8 +112,23 @@ class Activities:
     async def record_decision(
         self, invoice_id: str, number: int, decision: Decision, refused: str | None
     ) -> None:
+        """Used only by invoices that were already waiting when `apply_decision` was released."""
         detail = {"approved": decision.approved, "comment": decision.comment, "refused": refused}
         await self._store.record(invoice_id, f"decision:{number}", decision.decided_by, detail)
+
+    @activity.defn
+    async def apply_decision(
+        self, invoice_id: str, submitted_by: str, number: int, decision: Decision, needs_role: Role
+    ) -> str | None:
+        """Check who may decide and record the answer. Returns the reason for a refusal, or None."""
+        refused = decision_refusal(decision, submitted_by=submitted_by, needs_role=needs_role)
+        detail = {"approved": decision.approved, "comment": decision.comment, "refused": refused}
+        key = f"decision:{number}"
+        if await self._store.record(invoice_id, key, decision.decided_by, detail):
+            return refused
+        # An earlier attempt recorded an answer. That answer counts, even if the rule has changed since.
+        recorded = next(entry for entry in await self._store.audit(invoice_id) if entry.event_key == key)
+        return cast(str | None, recorded.detail["refused"])
 
     @activity.defn
     async def recheck_vendor(self, invoice_id: str, invoice: ExtractedInvoice) -> CheckResult:
@@ -141,7 +164,10 @@ class Activities:
 
     @activity.defn
     async def void_payment(self, invoice_id: str) -> str:
-        state = await self._payments.void(payment_key(invoice_id))
+        try:
+            state = await self._payments.void(payment_key(invoice_id))
+        except PaymentRefused as error:
+            raise permanent(error) from error
         await self._store.record(invoice_id, "payment_voided", "system", {"state": state})
         return state
 

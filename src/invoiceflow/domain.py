@@ -21,6 +21,7 @@ class Status(StrEnum):
     PAYMENT_FAILED = "payment_failed"
     REFUNDED = "refunded"
     CANCELLED = "cancelled"
+    NEEDS_ATTENTION = "needs_attention"  # stopped by an error that only a person can sort out
 
 
 TERMINAL = frozenset(Status) - {Status.RECEIVED, Status.AWAITING_APPROVAL}

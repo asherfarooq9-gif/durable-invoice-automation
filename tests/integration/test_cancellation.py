@@ -41,7 +41,9 @@ async def test_cancelling_at_any_moment_leaves_clean_books(store: Store, pool: a
     app = create_provider(pool, "k", lambda key, attempt: Fault.NONE, hang_seconds=0)
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://provider")
     payments = PaymentClient(http, "k", timeout_seconds=2)
-    activities = Activities(store, payments, auto_approve_limit_minor=100_000)
+    activities = Activities(
+        store, payments, auto_approve_limit_minor=100_000, auto_approve_daily_limit_minor=10**9
+    )
     documents = [c.document for c in build_batch(100, seed=1, today=TODAY) if c.scenario == "auto_pay"]
 
     async with (

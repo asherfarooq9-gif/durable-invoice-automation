@@ -1,6 +1,7 @@
 """Replay recorded histories against the current workflow code.
 
 `histories/v1` was recorded by the first release and `histories/v2` after the vendor re-check was added.
+`histories/v3` was recorded after the approval rule moved into an activity.
 If a change would break invoices already in flight, a test here fails before it is deployed.
 """
 
@@ -36,11 +37,12 @@ async def test_current_code_replays_recorded_history(path: Path) -> None:
     await replay(path, SandboxedWorkflowRunner())
 
 
+@pytest.mark.parametrize("release", ["v1", "v2"])
 async def test_the_same_change_without_a_version_guard_would_break_running_invoices(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, release: str
 ) -> None:
     """Proves the test above can fail: pretend the author forgot `workflow.patched`."""
     monkeypatch.setattr(temporalio.workflow, "patched", lambda _id: True)
-    old_approval = next(path for path in HISTORIES if path.parent.name == "v1" and path.stem == "approved")
+    old_approval = next(path for path in HISTORIES if path.parent.name == release and path.stem == "approved")
     with pytest.raises(temporalio.workflow.NondeterminismError):
         await replay(old_approval, UnsandboxedWorkflowRunner())

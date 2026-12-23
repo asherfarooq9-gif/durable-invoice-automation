@@ -60,7 +60,7 @@ def risk_flags(
 
 
 def decision_refusal(decision: Decision, *, submitted_by: str, needs_role: Role) -> str | None:
-    """Separation of duties. Used by the API for a clear answer and by the workflow as the real gate."""
+    """Separation of duties. Used by the API for a clear answer and by `apply_decision` as the real gate."""
     if decision.decided_by.casefold() == submitted_by.casefold():
         return "submitter_cannot_decide"
     if needs_role not in decision.roles and Role.MANAGER not in decision.roles:
