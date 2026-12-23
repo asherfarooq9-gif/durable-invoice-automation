@@ -1,0 +1,55 @@
+{
+  "generated_at": "2026-12-23T20:14:35+00:00",
+  "commit": "68528f808f4b6bd15376c0c75a376730a1045681",
+  "ci_run": "51427301696",
+  "data": "synthetic",
+  "seed": 20261224,
+  "passed": true,
+  "invoices": 300,
+  "duration_seconds": 174.0,
+  "worker_kills": 54,
+  "rounds_with_all_workers_down": 9,
+  "steps_interrupted_and_rerun": {
+    "assess_risk": 11,
+    "close_unpaid": 2,
+    "extract_invoice": 5,
+    "match_invoice": 5,
+    "notify": 10,
+    "pay_invoice": 13,
+    "post_to_ledger": 8,
+    "receive_invoice": 8,
+    "recheck_vendor": 2,
+    "record_decision": 2,
+    "request_approval": 1,
+    "validate_invoice": 4
+  },
+  "repeated_submissions": 23,
+  "self_approvals_refused": 15,
+  "lost_invoices": 0,
+  "double_payments": 0,
+  "charges_requested_more_than_once": 34,
+  "outcomes": {
+    "duplicate": 24,
+    "paid": 207,
+    "payment_failed": 12,
+    "refunded": 15,
+    "rejected": 42
+  },
+  "books": {
+    "invoices": 300,
+    "ledger_total_minor": 24661058,
+    "provider_net_minor": 24661058,
+    "double_payments": [],
+    "paid_without_charge": [],
+    "paid_without_journal": [],
+    "charged_but_not_paid": [],
+    "amount_mismatches": [],
+    "unfinished": [],
+    "is_clean": true
+  },
+  "control_without_stable_key": {
+    "payments": 100,
+    "paid_more_than_once": 6
+  },
+  "problems": []
+}
