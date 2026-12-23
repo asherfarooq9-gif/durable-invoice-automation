@@ -1,6 +1,6 @@
 """Replay recorded histories against the current workflow code.
 
-`histories/v1` was recorded by the first release, before the vendor re-check was added.
+`histories/v1` was recorded by the first release and `histories/v2` after the vendor re-check was added.
 If a change would break invoices already in flight, a test here fails before it is deployed.
 """
 
@@ -28,7 +28,7 @@ async def replay(path: Path, runner: WorkflowRunner) -> None:
 
 
 def test_every_release_is_covered() -> None:
-    assert {path.parent.name for path in HISTORIES} == {"v1"}
+    assert {path.parent.name for path in HISTORIES} == {"v1", "v2"}
 
 
 @pytest.mark.parametrize("path", HISTORIES, ids=lambda path: f"{path.parent.name}-{path.stem}")
