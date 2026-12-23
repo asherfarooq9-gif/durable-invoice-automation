@@ -12,6 +12,7 @@ from pathlib import Path
 import asyncpg
 import httpx
 import pytest
+from temporalio.api.enums.v1 import EventType
 from temporalio.client import WorkflowHandle
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
@@ -60,6 +61,16 @@ class Harness:
     async def until(self, sql: str) -> None:
         async with asyncio.timeout(30):
             while not await self.pool.fetchval(sql):  # noqa: ASYNC110 - polling a database
+                await asyncio.sleep(0.02)
+
+    async def until_waiting_for_a_person(self, handle: Handle) -> None:
+        """The database says "awaiting approval" slightly before the workflow itself is idle.
+
+        Cancelling in that gap makes the legacy time-skipping server reject the workflow's reply with
+        ACTIVITY_UNKNOWN. `test_cancellation.py` covers cancelling at any moment, on the real server.
+        """
+        async with asyncio.timeout(30):
+            while (await handle.fetch_history()).events[-1].event_type != EventType.EVENT_TYPE_TIMER_STARTED:
                 await asyncio.sleep(0.02)
 
     async def events(self) -> list[str]:
@@ -154,7 +165,7 @@ async def test_one_charge_after_each_kind_of_fault(flow: Harness, fault: Fault) 
 
 async def test_cancel_while_waiting_undoes_the_reservation(flow: Harness) -> None:
     handle = await flow.start("approve")
-    await flow.until("SELECT true FROM invoices WHERE status = 'awaiting_approval'")
+    await flow.until_waiting_for_a_person(handle)
     await handle.cancel()
     assert await flow.finish(handle, "cancelled") == Status.CANCELLED
     assert (await flow.reserved(), await flow.charge_states()) == (0, [])
