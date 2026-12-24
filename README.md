@@ -6,6 +6,25 @@ This project runs that process so that neither happens. It uses Temporal, FastAP
 
 **All invoices, vendors and approvals here are synthetic, and the payment provider is a fake one in this repo. No real money or company is involved.**
 
+## Status
+
+**What I ran:**
+
+- Lint, type check, unit tests, and workflow tests on Temporal's test server.
+- The full stack in GitHub Actions: 300 invoices while workers were killed, then a second run, then a broken version that the check must catch.
+- A check of dependencies for known security holes, and a scan for secrets.
+
+**What I did not run:**
+
+- No deployment. It has only run in GitHub Actions, on one machine.
+- No crashes of PostgreSQL or Temporal. Only workers were killed.
+- Temporal runs as its development server, not a cluster. No TLS and no rate limiting.
+
+**What still needs real data or real keys:**
+
+- A real payment provider, checked for how it handles repeated requests. The one here is fake.
+- Real invoices and vendors. All of them here are made up.
+
 ## Measured result
 
 CI starts the full stack, sends in a batch of invoices and keeps killing the workers with `SIGKILL`. Then it compares the invoices, the ledger and the provider's own records.
